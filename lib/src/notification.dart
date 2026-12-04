@@ -28,6 +28,16 @@ class NotificationSettings {
 
   /// android only
   final bool stopEnabled;
+
+  /// ios only — [Mbook][CarPlay] Lock screen / CarPlay-ийн "skip back" товч
+  /// (MPRemoteCommandCenter.skipBackwardCommand). `null` үед идэвхгүй (хуучин үйлдэл).
+  /// Skip товч идэвхтэй үед систем prev/next-ийн оронд эдгээрийг харуулдаг тул
+  /// [prevEnabled]/[nextEnabled]-ийг `false` болгохыг зөвлөнө.
+  final Duration? skipBackwardInterval;
+
+  /// ios only — [Mbook][CarPlay] Lock screen / CarPlay-ийн "skip forward" товч
+  /// (MPRemoteCommandCenter.skipForwardCommand). `null` үед идэвхгүй (хуучин үйлдэл).
+  final Duration? skipForwardInterval;
   //endregion
 
   //region customizers
@@ -42,6 +52,12 @@ class NotificationSettings {
 
   /// null for default behavior
   final NotificationAction? customStopAction;
+
+  /// [Mbook][CarPlay] null үед `seekBy(-skipBackwardInterval)` (default behavior)
+  final NotificationAction? customSkipBackwardAction;
+
+  /// [Mbook][CarPlay] null үед `seekBy(skipForwardInterval)` (default behavior)
+  final NotificationAction? customSkipForwardAction;
 
   //no custom action for stop
 
@@ -61,10 +77,14 @@ class NotificationSettings {
     this.prevEnabled = true,
     this.stopEnabled = true,
     this.seekBarEnabled = true,
+    this.skipBackwardInterval,
+    this.skipForwardInterval,
     this.customNextAction,
     this.customPlayPauseAction,
     this.customPrevAction,
     this.customStopAction,
+    this.customSkipBackwardAction,
+    this.customSkipForwardAction,
     this.customNextIcon,
     this.customPauseIcon,
     this.customPlayIcon,
@@ -83,6 +103,12 @@ void writeNotificationSettingsInto(
   params['notif.settings.prevEnabled'] = notificationSettings.prevEnabled;
   params['notif.settings.seekBarEnabled'] = notificationSettings.seekBarEnabled;
 
+  // [Mbook][CarPlay] Секундээр (double). Байхгүй бол native тал skip товчийг идэвхгүй болгоно.
+  params.addIfNotNull('notif.settings.skipBackwardInterval',
+      _secondsOrNull(notificationSettings.skipBackwardInterval));
+  params.addIfNotNull('notif.settings.skipForwardInterval',
+      _secondsOrNull(notificationSettings.skipForwardInterval));
+
   params.addIfNotNull(
       'notif.settings.playIcon', notificationSettings.customPlayIcon?.name);
   params.addIfNotNull(
@@ -93,6 +119,12 @@ void writeNotificationSettingsInto(
       notificationSettings.customPreviousIcon?.name);
   params.addIfNotNull(
       'notif.settings.stopIcon', notificationSettings.customStopIcon?.name);
+}
+
+/// [Mbook][CarPlay] `null` эсвэл 0-ээс бага/тэнцүү интервалыг илгээхгүй.
+double? _secondsOrNull(Duration? interval) {
+  if (interval == null || interval <= Duration.zero) return null;
+  return interval.inMilliseconds / 1000.0;
 }
 
 class ClickedNotification {

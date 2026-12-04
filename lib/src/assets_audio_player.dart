@@ -49,6 +49,9 @@ const String METHOD_NOTIFICATION_NEXT = 'player.next';
 const String METHOD_NOTIFICATION_PREV = 'player.prev';
 const String METHOD_NOTIFICATION_STOP = 'player.stop';
 const String METHOD_NOTIFICATION_PLAY_OR_PAUSE = 'player.playOrPause';
+// [Mbook][CarPlay] iOS lock screen / CarPlay-ийн skip товчлуурууд (NotificationSettings.skip*Interval).
+const String METHOD_NOTIFICATION_SKIP_BACKWARD = 'player.skipBackward';
+const String METHOD_NOTIFICATION_SKIP_FORWARD = 'player.skipForward';
 const String METHOD_PLAY_SPEED = 'player.playSpeed';
 const String METHOD_PITCH = 'player.pitch';
 const String METHOD_ERROR = 'player.error';
@@ -568,6 +571,12 @@ class AssetsAudioPlayer {
         case METHOD_NOTIFICATION_PLAY_OR_PAUSE: // eg: from notification
           _notificationPlayPause();
           break;
+        case METHOD_NOTIFICATION_SKIP_BACKWARD: // [Mbook][CarPlay]
+          _notificationSkipBackward();
+          break;
+        case METHOD_NOTIFICATION_SKIP_FORWARD: // [Mbook][CarPlay]
+          _notificationSkipForward();
+          break;
         case METHOD_ERROR:
           _handleOnError(call.arguments);
           break;
@@ -1005,6 +1014,28 @@ class AssetsAudioPlayer {
       _playlist!.notificationSettings!.customNextAction!(this);
     } else {
       next();
+    }
+  }
+
+  /// [Mbook][CarPlay] Lock screen / CarPlay-ийн "skip back" товч.
+  void _notificationSkipBackward() {
+    final settings = _playlist?.notificationSettings;
+    if (settings?.customSkipBackwardAction != null) {
+      settings!.customSkipBackwardAction!(this);
+    } else {
+      final interval = settings?.skipBackwardInterval;
+      if (interval != null) seekBy(-interval);
+    }
+  }
+
+  /// [Mbook][CarPlay] Lock screen / CarPlay-ийн "skip forward" товч.
+  void _notificationSkipForward() {
+    final settings = _playlist?.notificationSettings;
+    if (settings?.customSkipForwardAction != null) {
+      settings!.customSkipForwardAction!(this);
+    } else {
+      final interval = settings?.skipForwardInterval;
+      if (interval != null) seekBy(interval);
     }
   }
 

@@ -13,26 +13,36 @@ struct NotificationSettings : Equatable {
     let playPauseEnabled: Bool
     let prevEnabled: Bool
     let seekBarEnabled: Bool
-    
+    // [Mbook][CarPlay] Lock screen / CarPlay-ийн skip товчлуурууд (секунд). nil → идэвхгүй.
+    let skipBackwardInterval: Double?
+    let skipForwardInterval: Double?
+
     static func ==(lhs: NotificationSettings, rhs: NotificationSettings) -> Bool {
         return
             lhs.nextEnabled == rhs.nextEnabled &&
                 lhs.playPauseEnabled == rhs.playPauseEnabled &&
                 lhs.prevEnabled == rhs.prevEnabled &&
-                lhs.seekBarEnabled == rhs.seekBarEnabled
+                lhs.seekBarEnabled == rhs.seekBarEnabled &&
+                lhs.skipBackwardInterval == rhs.skipBackwardInterval &&
+                lhs.skipForwardInterval == rhs.skipForwardInterval
     }
     init() {
         self.nextEnabled = true
         self.playPauseEnabled = true
         self.prevEnabled = true
         self.seekBarEnabled = true
+        self.skipBackwardInterval = nil
+        self.skipForwardInterval = nil
     }
-    
-    init(nextEnabled: Bool, playPauseEnabled: Bool, prevEnabled: Bool, seekBarEnabled: Bool) {
+
+    init(nextEnabled: Bool, playPauseEnabled: Bool, prevEnabled: Bool, seekBarEnabled: Bool,
+         skipBackwardInterval: Double? = nil, skipForwardInterval: Double? = nil) {
         self.nextEnabled = nextEnabled
         self.playPauseEnabled = playPauseEnabled
         self.prevEnabled = prevEnabled
         self.seekBarEnabled = seekBarEnabled
+        self.skipBackwardInterval = skipBackwardInterval
+        self.skipForwardInterval = skipForwardInterval
     }
 }
 
@@ -41,7 +51,10 @@ func notificationSettings(from: NSDictionary) -> NotificationSettings {
         nextEnabled: from["notif.settings.nextEnabled"] as? Bool ?? true,
         playPauseEnabled: from["notif.settings.playPauseEnabled"] as? Bool ?? true,
         prevEnabled: from["notif.settings.prevEnabled"] as? Bool ?? true,
-        seekBarEnabled: from["notif.settings.seekBarEnabled"] as? Bool ?? true
+        seekBarEnabled: from["notif.settings.seekBarEnabled"] as? Bool ?? true,
+        // [Mbook][CarPlay]
+        skipBackwardInterval: (from["notif.settings.skipBackwardInterval"] as? NSNumber)?.doubleValue,
+        skipForwardInterval: (from["notif.settings.skipForwardInterval"] as? NSNumber)?.doubleValue
     )
 }
 
@@ -271,10 +284,36 @@ public class Player : NSObject, AVAudioPlayerDelegate {
         commandCenter.nextTrackCommand.isEnabled = (self.notificationSettings ?? NotificationSettings()).nextEnabled
         self.targets["next"] = commandCenter.nextTrackCommand.addTarget { [unowned self] event in
             self.channel.invokeMethod(Music.METHOD_NEXT, arguments: [])
-            
+
             return .success
         }
-        
+
+        // [Mbook][CarPlay] Lock screen / CarPlay-ийн -15 / +30 гэх мэт skip товчлуурууд.
+        // Үйлдлийг Dart тал (customSkip*Action → TrackedPlayer2Actions.seekBy) гүйцэтгэнэ,
+        // ингэснээр engagement-ийн segment хил зөв бүртгэгдэнэ. Interval nil бол идэвхгүй.
+        let settings = self.notificationSettings ?? NotificationSettings()
+        if let interval = settings.skipBackwardInterval, interval > 0 {
+            commandCenter.skipBackwardCommand.isEnabled = true
+            commandCenter.skipBackwardCommand.preferredIntervals = [NSNumber(value: interval)]
+            self.targets["skipBackward"] = commandCenter.skipBackwardCommand.addTarget { [unowned self] event in
+                self.channel.invokeMethod(Music.METHOD_SKIP_BACKWARD, arguments: [])
+                return .success
+            }
+        } else {
+            commandCenter.skipBackwardCommand.isEnabled = false
+        }
+
+        if let interval = settings.skipForwardInterval, interval > 0 {
+            commandCenter.skipForwardCommand.isEnabled = true
+            commandCenter.skipForwardCommand.preferredIntervals = [NSNumber(value: interval)]
+            self.targets["skipForward"] = commandCenter.skipForwardCommand.addTarget { [unowned self] event in
+                self.channel.invokeMethod(Music.METHOD_SKIP_FORWARD, arguments: [])
+                return .success
+            }
+        } else {
+            commandCenter.skipForwardCommand.isEnabled = false
+        }
+
         //https://stackoverflow.com/questions/34563451/set-mpnowplayinginfocenter-with-other-background-audio-playing
         //This isn't currently possible in iOS. Even just changing your category options to .MixWithOthers causes your nowPlayingInfo to be ignored.
         do {
@@ -304,6 +343,13 @@ public class Player : NSObject, AVAudioPlayerDelegate {
         }
         if let t = self.targets["next"] {
             commandCenter.nextTrackCommand.removeTarget(t)
+        }
+        // [Mbook][CarPlay]
+        if let t = self.targets["skipBackward"] {
+            commandCenter.skipBackwardCommand.removeTarget(t)
+        }
+        if let t = self.targets["skipForward"] {
+            commandCenter.skipForwardCommand.removeTarget(t)
         }
         self.targets.removeAll()
         
@@ -411,6 +457,24 @@ public class Player : NSObject, AVAudioPlayerDelegate {
                                                 MPNowPlayingInfoCenter.default().nowPlayingInfo = self.nowPlayingInfo
                                             }
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    } else if(imageMetasType == "file") {
+                        // [Mbook][CarPlay] Татсан номын зураг (локал файл). Өмнө нь доорх network салбар руу
+                        // орж URL(string:) нь энгийн path-аас зураг уншиж чаддаггүй байсан тул lock screen /
+                        // CarPlay дээр зураггүй харагддаг байв.
+                        DispatchQueue.global().async {
+                            let path = imageMetas.hasPrefix("file://") ? (URL(string: imageMetas)?.path ?? imageMetas) : imageMetas
+                            if let image = UIImage(contentsOfFile: path) {
+                                let artwork = MPMediaItemArtwork(boundsSize: image.size, requestHandler: { (_ size : CGSize) -> UIImage in
+                                    return image
+                                })
+                                DispatchQueue.main.async {
+                                    if(self.audioMetas == audioMetas){ //always the sam song ?
+                                        self.nowPlayingInfo[MPMediaItemPropertyArtwork] = artwork
+                                        MPNowPlayingInfoCenter.default().nowPlayingInfo = self.nowPlayingInfo
                                     }
                                 }
                             }
@@ -988,6 +1052,9 @@ class Music : NSObject, FlutterPlugin {
     static let METHOD_NEXT = "player.next"
     static let METHOD_PREV = "player.prev"
     static let METHOD_PLAY_OR_PAUSE = "player.playOrPause"
+    // [Mbook][CarPlay] Dart талын METHOD_NOTIFICATION_SKIP_BACKWARD / _FORWARD-тай ижил.
+    static let METHOD_SKIP_BACKWARD = "player.skipBackward"
+    static let METHOD_SKIP_FORWARD = "player.skipForward"
     static let METHOD_ERROR = "player.error"
     
     var players = Dictionary<String, Player>()
